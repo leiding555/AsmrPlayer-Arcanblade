@@ -6,9 +6,9 @@ const offlineZip = (() => {
   const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const limit = 0xffffffff;
   const maxEntries = 8194;
-  const audioTypes = Object.freeze({ mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac" });
+  const audioTypes = Object.freeze({ mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", m4a: "audio/mp4" });
   function parseAudioName(name) {
-    const match = typeof name === "string" && /^audio-([1-9]\d{0,18})\.([a-z]+)$/.exec(name);
+    const match = typeof name === "string" && /^audio-([1-9]\d{0,18})\.([a-z0-9]+)$/.exec(name);
     if (!match || !Object.hasOwn(audioTypes, match[2])) return null;
     return { id: match[1], mime: audioTypes[match[2]] };
   }

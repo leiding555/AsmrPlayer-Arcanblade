@@ -79,6 +79,7 @@ LibraryBatchImportItemResult summarize(const QString &directory,
     item.directory = directory;
     item.workId = child.repositoryResult.workId;
     item.errorMessage = child.errorMessage;
+    item.subtitleSourceWarning = child.scan.subtitleSourceWarning();
     if (child.databaseCommitted) {
         item.created = child.repositoryResult.created;
         item.insertedFiles = child.repositoryResult.insertedFiles;
@@ -101,7 +102,7 @@ LibraryBatchImportItemResult summarize(const QString &directory,
         appendDiagnostic(item.diagnostics, item.suppressedDiagnostics, diagnosticLimit, message);
     };
     for (const auto &diagnostic : child.scan.diagnostics)
-        add(diagnostic.message);
+        add(diagnostic.displayText());
     item.suppressedDiagnostics += child.scan.suppressedDiagnostics;
     for (const auto &diagnostic : child.repositoryResult.diagnostics)
         add(diagnostic.message);

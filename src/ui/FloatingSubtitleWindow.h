@@ -48,7 +48,7 @@ public:
     void setPlaybackControlsState(bool playing, bool canToggle, bool canSeek,
                                   bool canPrevious, bool canNext);
     void setSubtitlePlaybackContext(const QList<SubtitleEntry> &entries,
-                                    qint64 positionMs, bool playing);
+                                    qint64 positionMs, bool playing, qreal playbackRate = 1.0);
     void resetAutoScroll();
 
 signals:
@@ -101,6 +101,8 @@ private:
     QTimer *m_autoScrollTimer = nullptr;
     QList<SubtitleEntry> m_autoScrollEntries;
     QElapsedTimer m_playbackSnapshotClock;
+    qint64 m_rateChangeElapsedMs = 0;
+    qreal m_playbackRate = 1.0;
     qint64 m_playbackPositionMs = 0;
     qint64 m_autoScrollAnchorMs = 0;
     qint64 m_autoScrollEndMs = 0;

@@ -12,7 +12,7 @@ namespace {
 constexpr qint64 Id3HeaderBytes = 10;
 constexpr qint64 MaximumTagBytes = 32 * 1024 * 1024;
 constexpr qsizetype MaximumPicturesPerType = 32;
-constexpr int MaximumFrames = 4096;
+constexpr int MaximumMetadataEntries = 4096;
 constexpr int MaximumContainerBlocks = 4096;
 
 struct Picture {
@@ -34,7 +34,7 @@ struct PictureCandidates {
     qint64 maxImageBytes;
     const std::shared_ptr<std::atomic_bool> &cancelled;
     qint64 remainingTagBytes = MaximumTagBytes;
-    int remainingFrames = MaximumFrames;
+    int remainingEntries = MaximumMetadataEntries;
     QList<Picture> front;
     QList<Picture> other;
 
@@ -135,10 +135,10 @@ void readId3Pictures(QFile &file, qint64 start, qint64 end, PictureCandidates &p
 
     const QByteArrayView data(body);
     while (data.size() - offset >= Id3HeaderBytes
-           && pictures.remainingFrames > 0 && !pictures.stopped()) {
+           && pictures.remainingEntries > 0 && !pictures.stopped()) {
         const auto frameHeader = data.sliced(offset, Id3HeaderBytes);
         if (frameHeader[0] == '\0') break; // Padding.
-        --pictures.remainingFrames;
+        --pictures.remainingEntries;
         offset += Id3HeaderBytes;
         const qint64 length = version == 3
             ? qint64(qFromBigEndian<quint32>(frameHeader.data() + 4))
@@ -180,7 +180,7 @@ void readWavePictures(QFile &file, PictureCandidates &pictures)
 
     qint64 offset = 12;
     for (int chunk = 0; chunk < MaximumContainerBlocks && end - offset >= 8
-         && pictures.remainingTagBytes > 0 && pictures.remainingFrames > 0 && !pictures.stopped(); ++chunk) {
+         && pictures.remainingTagBytes > 0 && pictures.remainingEntries > 0 && !pictures.stopped(); ++chunk) {
         if (!file.seek(offset)) return;
         const auto chunkHeader = file.read(8);
         if (chunkHeader.size() != 8) return;
@@ -237,6 +237,55 @@ void readFlacPictures(QFile &file, PictureCandidates &pictures)
     }
 }
 
+void collectM4aPicture(QFile &file, qint64 start, qint64 end, PictureCandidates &pictures)
+{
+    // The iTunes data box starts with a type and locale. covr has no front/back
+    // designation. Try actual PNG/JPEG payloads in the order they appear.
+    const qint64 length = end - start - 8;
+    if (length <= 0 || length > pictures.maxImageBytes || !file.seek(start + 8)) return;
+    const auto signature = file.peek(qMin<qint64>(8, length));
+    if (signature.startsWith("\x89PNG\r\n\x1a\n") || signature.startsWith("\xff\xd8\xff"))
+        pictures.other.append(Picture{{}, start + 8, length});
+}
+
+void readM4aBoxes(QFile &file, qint64 start, qint64 end, QByteArrayView parent,
+                  PictureCandidates &pictures)
+{
+    while (end - start >= 8 && pictures.remainingEntries > 0
+           && pictures.other.size() < MaximumPicturesPerType && !pictures.stopped()) {
+        --pictures.remainingEntries;
+        if (!file.seek(start)) return;
+        const auto header = file.read(8);
+        if (header.size() != 8) return;
+        const auto type = QByteArrayView(header).last(4);
+        quint64 size = qFromBigEndian<quint32>(header.constData());
+        if (size == 1) {
+            if (end - start < 16) return;
+            const auto extended = file.read(8);
+            if (extended.size() != 8) return;
+            size = qFromBigEndian<quint64>(extended.constData());
+        } else if (size == 0) {
+            size = static_cast<quint64>(end - start);
+        }
+        const qint64 payload = file.pos();
+        if (size < static_cast<quint64>(payload - start) || size > static_cast<quint64>(end - start))
+            return;
+        const qint64 boxEnd = start + static_cast<qint64>(size);
+
+        // Descend only along the iTunes metadata path. Seek past mdat and trak
+        // regardless of their size, including when moov follows the audio.
+        if ((parent.isEmpty() && type == "moov") || (parent == "moov" && type == "udta")
+            || (parent == "meta" && type == "ilst") || (parent == "ilst" && type == "covr")) {
+            readM4aBoxes(file, payload, boxEnd, type, pictures);
+        } else if ((parent == "udta" || parent == "moov") && type == "meta" && boxEnd - payload >= 4) {
+            readM4aBoxes(file, payload + 4, boxEnd, type, pictures); // meta FullBox version/flags
+        } else if (parent == "covr" && type == "data") {
+            collectM4aPicture(file, payload, boxEnd, pictures);
+        }
+        start = boxEnd;
+    }
+}
+
 } // namespace
 
 EmbeddedCoverFormat embeddedCoverFormat(QStringView extension)
@@ -244,6 +293,7 @@ EmbeddedCoverFormat embeddedCoverFormat(QStringView extension)
     if (extension.compare(u"mp3", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::Mp3;
     if (extension.compare(u"wav", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::Wave;
     if (extension.compare(u"flac", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::Flac;
+    if (extension.compare(u"m4a", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::M4a;
     return EmbeddedCoverFormat::Unsupported;
 }
 
@@ -259,6 +309,7 @@ bool visitEmbeddedCoverImages(
     case EmbeddedCoverFormat::Mp3: readId3Pictures(file, 0, file.size(), pictures); break;
     case EmbeddedCoverFormat::Wave: readWavePictures(file, pictures); break;
     case EmbeddedCoverFormat::Flac: readFlacPictures(file, pictures); break;
+    case EmbeddedCoverFormat::M4a: readM4aBoxes(file, 0, file.size(), {}, pictures); break;
     case EmbeddedCoverFormat::Unsupported: return false;
     }
     for (const auto *list : {&pictures.front, &pictures.other}) {

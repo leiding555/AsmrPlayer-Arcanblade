@@ -1,4 +1,5 @@
 #include "library/LibraryRootRefreshService.h"
+#include "filesystem/NativePath.h"
 
 #include "library/ScanRootStore.h"
 
@@ -24,17 +25,10 @@ void diagnose(QStringList &messages, qsizetype &suppressed, qsizetype limit, con
     if (messages.size() < qMax(qsizetype(0), limit)) messages.append(message);
     else ++suppressed;
 }
-std::filesystem::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return std::filesystem::path(path.toStdWString());
-#else
-    return std::filesystem::path(QFile::encodeName(path).constData());
-#endif
-}
 void summarize(LibraryRootRefreshItemResult &item, const LibraryImportTaskResult &child, qsizetype limit)
 {
     item.errorMessage = child.errorMessage;
+    item.subtitleSourceWarning = child.scan.subtitleSourceWarning();
     if (child.databaseCommitted) {
         item.workId = child.repositoryResult.workId;
         item.insertedFiles = child.repositoryResult.insertedFiles;
@@ -53,7 +47,7 @@ void summarize(LibraryRootRefreshItemResult &item, const LibraryImportTaskResult
         item.errorMessage = QStringLiteral("无受支持音频，未创建作品。");
     } else item.outcome = LibraryRootRefreshItemOutcome::Failed;
     for (const auto &diagnostic : child.scan.diagnostics)
-        diagnose(item.diagnostics, item.suppressedDiagnostics, limit, diagnostic.message);
+        diagnose(item.diagnostics, item.suppressedDiagnostics, limit, diagnostic.displayText());
     item.suppressedDiagnostics += child.scan.suppressedDiagnostics;
     for (const auto &diagnostic : child.repositoryResult.diagnostics)
         diagnose(item.diagnostics, item.suppressedDiagnostics, limit, diagnostic.message);
@@ -118,13 +112,13 @@ LibraryRootRefreshService::Preparation LibraryRootRefreshService::prepare(
             // A link or unreadable path is never absence. The child worker
             // independently re-enumerates the entire root before any write.
             std::error_code error;
-            const auto status = std::filesystem::symlink_status(nativePath(path), error);
+            const auto status = std::filesystem::symlink_status(nativeFilesystemPath(path), error);
             if (status.type() == std::filesystem::file_type::not_found
                 && (!error || error == std::errc::no_such_file_or_directory))
                 prepared.missingWorks.append(work);
             else if (error)
                 diagnose(result.diagnostics, result.suppressedDiagnostics, options.discovery.maximumDiagnostics,
-                    QStringLiteral("无法确定作品目录是否消失，保留作品记录：%1").arg(path));
+                    QStringLiteral("无法确定作品目录是否消失，保留作品记录：%1：%2").arg(path, filesystemErrorText(error)));
         }
     } catch (const std::exception &exception) {
         result.success = false; result.candidates.clear(); prepared.missingWorks.clear();
@@ -183,20 +177,22 @@ LibraryRootRefreshService::Preparation LibraryRootRefreshService::verifyKnownWor
             // path and per-root statistics; never submit the same work twice.
             if (discoveredParents.contains(ScanRootStore::pathKey(parent))) continue;
             std::error_code error;
-            const auto status = std::filesystem::symlink_status(nativePath(path), error);
+            const auto status = std::filesystem::symlink_status(nativeFilesystemPath(path), error);
             const QFileInfo info(path);
             if (std::filesystem::is_directory(status) && !info.isSymbolicLink() && !info.isJunction()) continue;
             if (status.type() != std::filesystem::file_type::not_found
                 || (error && error != std::errc::no_such_file_or_directory)) {
-                diagnostic(QStringLiteral("无法确认作品目录已删除，保留作品记录：%1").arg(path));
+                diagnostic(QStringLiteral("无法确认作品目录已删除，保留作品记录：%1").arg(path)
+                    + (error ? QStringLiteral("：") + filesystemErrorText(error) : QString()));
                 continue;
             }
             error.clear();
-            const auto parentStatus = std::filesystem::symlink_status(nativePath(parent), error);
+            const auto parentStatus = std::filesystem::symlink_status(nativeFilesystemPath(parent), error);
             const QFileInfo parentInfo(parent);
             if (error || !std::filesystem::is_directory(parentStatus) || std::filesystem::is_symlink(parentStatus)
                 || parentInfo.isSymbolicLink() || parentInfo.isJunction() || !parentInfo.isReadable()) {
-                diagnostic(QStringLiteral("作品父目录不可访问或包含链接，保留作品记录：%1").arg(path));
+                diagnostic(QStringLiteral("作品父目录不可访问或包含链接，保留作品记录：%1").arg(parent)
+                    + (error ? QStringLiteral("：") + filesystemErrorText(error) : QString()));
                 continue;
             }
             // This is only a candidate. The single writer fully enumerates

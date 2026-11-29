@@ -1,4 +1,6 @@
 #include "DirectoryScanner.h"
+#include "filesystem/NativePath.h"
+#include "subtitle/GeneratedSubtitleInfo.h"
 #include "playback/AudioFormats.h"
 
 #include <QDir>
@@ -15,15 +17,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-fs::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return fs::path(path.toStdWString());
-#else
-    return fs::path(QFile::encodeName(path).constData());
-#endif
-}
-
 QString qtPath(const fs::path &path)
 {
 #ifdef Q_OS_WIN
@@ -31,11 +24,6 @@ QString qtPath(const fs::path &path)
 #else
     return QFile::decodeName(path.native().c_str());
 #endif
-}
-
-QString errorText(const std::error_code &error)
-{
-    return QString::fromLocal8Bit(error.message().c_str());
 }
 
 bool accessError(const std::error_code &error)
@@ -67,6 +55,13 @@ QString childRelativePath(const QString &parent, const QString &fileName)
     return parent.isEmpty() ? fileName : parent + QLatin1Char('/') + fileName;
 }
 
+int diagnosticPriority(const ScanDiagnostic &entry)
+{
+    if (entry.severity == ScanDiagnosticSeverity::Error) return 3;
+    if (entry.code == ScanDiagnosticCode::SubtitleSourceReadFailed) return 2;
+    return entry.severity == ScanDiagnosticSeverity::Warning ? 1 : 0;
+}
+
 void sortResult(DirectoryScanResult &result)
 {
     const auto byRelativePath = [](const DiscoveredFile &left,
@@ -81,6 +76,8 @@ void sortResult(DirectoryScanResult &result)
     });
     std::sort(result.diagnostics.begin(), result.diagnostics.end(),
               [](const ScanDiagnostic &left, const ScanDiagnostic &right) {
+        if (diagnosticPriority(left) != diagnosticPriority(right))
+            return diagnosticPriority(left) > diagnosticPriority(right);
         const int pathOrder = QString::compare(left.relativePath, right.relativePath,
                                                Qt::CaseSensitive);
         if (pathOrder != 0)
@@ -94,6 +91,20 @@ void sortResult(DirectoryScanResult &result)
 }
 
 } // namespace
+
+QString ScanDiagnostic::displayText() const
+{
+    const auto label = severity == ScanDiagnosticSeverity::Error ? QStringLiteral("错误")
+        : severity == ScanDiagnosticSeverity::Warning ? QStringLiteral("警告") : QStringLiteral("信息");
+    return QStringLiteral("[%1] %2：%3").arg(label, absolutePath, message);
+}
+
+QString DirectoryScanResult::subtitleSourceWarning() const
+{
+    for (const auto &entry : diagnostics)
+        if (entry.code == ScanDiagnosticCode::SubtitleSourceReadFailed) return entry.displayText();
+    return {};
+}
 
 bool DirectoryScanResult::isComplete() const
 {
@@ -112,12 +123,16 @@ DirectoryScanResult DirectoryScanner::scan(
                               const QString &absolutePath,
                               const QString &relativePath,
                               const QString &message) {
-        if (result.diagnostics.size() < options.maximumDiagnostics) {
-            result.diagnostics.push_back({severity, code, absolutePath,
-                                          relativePath, message});
-        } else {
+        ScanDiagnostic entry{severity, code, absolutePath, relativePath, message};
+        const auto priority = diagnosticPriority(entry);
+        if (result.diagnostics.size() == options.maximumDiagnostics) {
             ++result.suppressedDiagnostics;
+            if (priority <= diagnosticPriority(result.diagnostics.back())) return;
+            result.diagnostics.pop_back();
         }
+        const auto position = std::upper_bound(result.diagnostics.cbegin(), result.diagnostics.cend(),
+            priority, [](int rank, const ScanDiagnostic &other) { return rank > diagnosticPriority(other); });
+        result.diagnostics.insert(position, std::move(entry));
     };
 
     if (options.maximumDepth < 0 || options.maximumEntries <= 0
@@ -158,7 +173,7 @@ DirectoryScanResult DirectoryScanner::scan(
         return result;
 
     std::error_code error;
-    const fs::file_status rootStatus = fs::symlink_status(nativePath(result.rootDirectory), error);
+    const fs::file_status rootStatus = fs::symlink_status(nativeFilesystemPath(result.rootDirectory), error);
     if (error || !fs::exists(rootStatus)) {
         ScanDiagnosticCode code = ScanDiagnosticCode::DirectoryReadFailed;
         if (accessError(error))
@@ -171,7 +186,7 @@ DirectoryScanResult DirectoryScanner::scan(
                  || error == std::errc::filename_too_long)
             code = ScanDiagnosticCode::InvalidPath;
         diagnose(ScanDiagnosticSeverity::Error, code, result.rootDirectory, {},
-                 error ? QStringLiteral("无法检查作品目录：%1").arg(errorText(error))
+                 error ? QStringLiteral("无法检查作品目录：%1").arg(filesystemErrorText(error))
                        : QStringLiteral("作品目录不存在。"));
         return result;
     }
@@ -196,7 +211,7 @@ DirectoryScanResult DirectoryScanner::scan(
         const PendingDirectory current = pending.takeLast();
         error.clear();
         const fs::file_status currentStatus = fs::symlink_status(
-            nativePath(current.absolutePath), error);
+            nativeFilesystemPath(current.absolutePath), error);
         const bool currentIsLink = !error && fs::exists(currentStatus)
             && isLink(currentStatus, current.absolutePath);
         if (error || currentIsLink || !fs::is_directory(currentStatus)) {
@@ -205,27 +220,25 @@ DirectoryScanResult DirectoryScanner::scan(
                 ? ScanDiagnosticCode::LinkSkipped
                 : accessError(error) ? ScanDiagnosticCode::AccessDenied
                                      : ScanDiagnosticCode::MetadataFailed;
-            diagnose(currentIsLink && !root ? ScanDiagnosticSeverity::Warning
-                                            : ScanDiagnosticSeverity::Error,
+            diagnose(ScanDiagnosticSeverity::Error,
                      code, current.absolutePath, current.relativePath,
                      currentIsLink
                          ? QStringLiteral("目录在扫描过程中变为链接，未跟随其目标。")
-                         : error ? QStringLiteral("无法再次检查目录：%1").arg(errorText(error))
+                         : error ? QStringLiteral("无法再次检查目录：%1").arg(filesystemErrorText(error))
                                  : QStringLiteral("目录在扫描过程中已消失或不再是目录。"));
             if (root) {
                 result.status = DirectoryScanStatus::Failed;
                 aborted = true;
             } else {
                 ++result.skippedEntries;
-                if (!currentIsLink)
-                    partialFailure = true;
+                partialFailure = true;
             }
             continue;
         }
         // Recheck queued directories before opening them. This narrows, but
         // cannot eliminate, races with concurrent filesystem modifications.
         error.clear();
-        fs::directory_iterator iterator(nativePath(current.absolutePath),
+        fs::directory_iterator iterator(nativeFilesystemPath(current.absolutePath),
                                         fs::directory_options::none, error);
         const fs::directory_iterator end;
         if (error) {
@@ -233,7 +246,7 @@ DirectoryScanResult DirectoryScanner::scan(
                 ? ScanDiagnosticCode::AccessDenied : ScanDiagnosticCode::DirectoryReadFailed;
             diagnose(ScanDiagnosticSeverity::Error, code, current.absolutePath,
                      current.relativePath,
-                     QStringLiteral("无法读取目录：%1").arg(errorText(error)));
+                     QStringLiteral("无法读取目录：%1").arg(filesystemErrorText(error)));
             if (current.depth == 0) {
                 result.status = DirectoryScanStatus::Failed;
                 aborted = true;
@@ -267,7 +280,7 @@ DirectoryScanResult DirectoryScanner::scan(
                          accessError(error) ? ScanDiagnosticCode::AccessDenied
                                             : ScanDiagnosticCode::DirectoryReadFailed,
                          current.absolutePath, current.relativePath,
-                         QStringLiteral("目录枚举未能完成：%1").arg(errorText(error)));
+                         QStringLiteral("目录枚举未能完成：%1").arg(filesystemErrorText(error)));
                 partialFailure = true;
                 break;
             }
@@ -289,7 +302,7 @@ DirectoryScanResult DirectoryScanner::scan(
                 aborted = true;
                 break;
             }
-            const QString absolutePath = qtPath(entry.entry.path());
+            const QString absolutePath = QDir(current.absolutePath).filePath(entry.fileName);
             const QString relativePath = childRelativePath(current.relativePath, entry.fileName);
             error.clear();
             // Query current metadata rather than a directory_entry cache: a file
@@ -297,12 +310,23 @@ DirectoryScanResult DirectoryScanner::scan(
             const fs::file_status status = fs::symlink_status(entry.entry.path(), error);
             if (error || !fs::exists(status)) {
                 ++result.skippedEntries;
+                // Windows directory enumeration caches the original type. A
+                // JSON-shaped directory or an unknown type is still required.
+                std::error_code typeError;
+                if (isGeneratedSubtitleInfoFileName(entry.fileName)
+                    && fs::is_regular_file(entry.entry.symlink_status(typeError)) && !typeError) {
+                    diagnose(ScanDiagnosticSeverity::Warning, ScanDiagnosticCode::SubtitleSourceReadFailed,
+                             absolutePath, relativePath, error
+                                 ? QStringLiteral("无法检查字幕来源 JSON：%1").arg(filesystemErrorText(error))
+                                 : QStringLiteral("字幕来源 JSON 在扫描过程中消失。"));
+                    continue;
+                }
                 partialFailure = true;
                 diagnose(ScanDiagnosticSeverity::Error,
                          accessError(error) ? ScanDiagnosticCode::AccessDenied
                                             : ScanDiagnosticCode::MetadataFailed,
                          absolutePath, relativePath,
-                         error ? QStringLiteral("无法检查目录项：%1").arg(errorText(error))
+                         error ? QStringLiteral("无法检查目录项：%1").arg(filesystemErrorText(error))
                                : QStringLiteral("目录项在扫描过程中已消失。"));
                 continue;
             }
@@ -331,6 +355,16 @@ DirectoryScanResult DirectoryScanner::scan(
                 diagnose(ScanDiagnosticSeverity::Warning, ScanDiagnosticCode::UnsupportedEntry,
                          absolutePath, relativePath,
                          QStringLiteral("已跳过非普通文件目录项。"));
+                continue;
+            }
+
+            if (isGeneratedSubtitleInfoFileName(entry.fileName)) {
+                const auto reason = generatedSubtitleInfoReadError(absolutePath);
+                if (!reason.isEmpty()) {
+                    ++result.skippedEntries;
+                    diagnose(ScanDiagnosticSeverity::Warning, ScanDiagnosticCode::SubtitleSourceReadFailed,
+                             absolutePath, relativePath, QStringLiteral("无法读取字幕来源 JSON：%1").arg(reason));
+                }
                 continue;
             }
 

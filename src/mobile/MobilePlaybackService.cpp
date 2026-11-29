@@ -99,6 +99,7 @@ const char *audioMimeType(const QString &extension)
     if (extension.compare(u"mp3", Qt::CaseInsensitive) == 0) return "audio/mpeg";
     if (extension.compare(u"wav", Qt::CaseInsensitive) == 0) return "audio/wav";
     if (extension.compare(u"flac", Qt::CaseInsensitive) == 0) return "audio/flac";
+    if (extension.compare(u"m4a", Qt::CaseInsensitive) == 0) return "audio/mp4";
     return nullptr;
 }
 

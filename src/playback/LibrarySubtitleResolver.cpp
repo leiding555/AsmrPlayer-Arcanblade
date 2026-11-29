@@ -1,4 +1,5 @@
 #include "playback/LibrarySubtitleResolver.h"
+#include "filesystem/NativePath.h"
 #include "library/SubtitleMatcher.h"
 
 #include <QDir>
@@ -11,14 +12,6 @@
 
 namespace asmr {
 namespace {
-std::filesystem::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return std::filesystem::path(path.toStdWString());
-#else
-    return std::filesystem::path(path.toStdString());
-#endif
-}
 QString qtPath(const std::filesystem::path &path)
 {
 #ifdef Q_OS_WIN
@@ -114,10 +107,10 @@ LibrarySubtitlePathResult validateLibrarySubtitlePath(const QString &root, const
     const QString path = QDir(root).filePath(relative);
     result.issue.path = path;
     std::error_code error;
-    const auto canonicalRoot = std::filesystem::canonical(nativePath(root), error);
+    const auto canonicalRoot = std::filesystem::canonical(nativeFilesystemPath(root), error);
     if (error || !QFileInfo(root).isDir())
         return result;
-    const auto canonicalFile = std::filesystem::canonical(nativePath(path), error);
+    const auto canonicalFile = std::filesystem::canonical(nativeFilesystemPath(path), error);
     if (error || !QFileInfo(path).exists()) {
         result.issue.code = LibrarySubtitleIssueCode::Missing;
         result.issue.message = QStringLiteral("字幕文件不存在或无法访问。");
@@ -288,7 +281,7 @@ QVector<AutoSubtitleBinding> recommendedScanBindings(
         if (bound == boundByAudio.cend()) continue;
         const auto eligible = [&](const SubtitleMatchCandidate &candidate) {
             // Generated subtitles have already been handled using the recorded source.
-            return candidate.recommended && !candidate.flacOwnershipConflict
+            return candidate.recommended && !candidate.independentFormatConflict
                 && !bound->contains(candidate.subtitleFileId) && !generatedAudio.contains(candidate.subtitleFileId);
         };
         auto candidate = std::find_if(track.candidates.cbegin(), track.candidates.cend(), eligible);

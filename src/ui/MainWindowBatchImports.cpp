@@ -149,6 +149,17 @@ void MainWindow::applyBatchFinished(const LibraryBatchImportResult &result)
     text += QStringLiteral("\n总目录直属文件未纳入 %1 个，链接或 junction 跳过 %2 个。")
         .arg(result.rootFilesSkipped).arg(result.linksSkipped);
     QStringList details = result.diagnostics;
+    QString firstFailure, firstSourceWarning;
+    for (const auto &item : result.items) {
+        if (firstFailure.isEmpty() && item.outcome == LibraryBatchItemOutcome::Failed)
+            firstFailure = item.errorMessage;
+        if (firstSourceWarning.isEmpty()) firstSourceWarning = item.subtitleSourceWarning;
+    }
+    if (!firstSourceWarning.isEmpty()) details.prepend(firstSourceWarning);
+    if (!firstFailure.isEmpty()) {
+        details.prepend(firstFailure);
+        text += u'\n' + firstFailure;
+    }
     if (!result.errorMessage.isEmpty())
         details.prepend(result.errorMessage);
     if (result.suppressedDiagnostics)
@@ -171,6 +182,9 @@ void MainWindow::applyBatchFinished(const LibraryBatchImportResult &result)
         : result.errorMessage.isEmpty() && !result.failed && !result.associationFailed
             ? LibraryImportState::Completed : LibraryImportState::Failed,
         text, false);
+    if (!result.cancelled && !result.failed && !result.associationFailed && result.errorMessage.isEmpty()
+        && !firstSourceWarning.isEmpty())
+        m_libraryPanel->setImportError(QStringLiteral("批量导入有警告。\n") + firstSourceWarning);
     if (result.cancelled && (result.failed || result.associationFailed || !result.errorMessage.isEmpty()))
         m_libraryPanel->setImportError(text + (result.errorMessage.isEmpty()
             ? QString() : QLatin1Char('\n') + result.errorMessage));

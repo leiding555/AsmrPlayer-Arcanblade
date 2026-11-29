@@ -40,6 +40,7 @@ public:
     void setSeekable(bool seekable);
     void setPlaying(bool playing);
     void setVolumePercent(int volume);
+    void setPlaybackRate(qreal rate);
     void setPlaybackMode(PlaybackMode mode);
     void setResumePending(bool pending);
 
@@ -47,6 +48,7 @@ signals:
     void playPauseRequested();
     void seekRequested(qint64 positionMs);
     void volumeChangeRequested(int volume);
+    void playbackRateChangeRequested(qreal rate);
     void playbackModeRequested(asmr::PlaybackMode mode);
     void favoriteToggleRequested();
     void selectSubtitleRequested();
@@ -83,11 +85,14 @@ private:
     QPushButton *m_favoriteButton = nullptr;
     QPushButton *m_playbackModeButton = nullptr;
     QPushButton *m_volumeButton = nullptr;
+    QPushButton *m_rateButton = nullptr;
     QPushButton *m_muteButton = nullptr;
     QMenu *m_playbackModePopup = nullptr;
     QMenu *m_volumePopup = nullptr;
+    QMenu *m_ratePopup = nullptr;
     QLabel *m_volumePercentLabel = nullptr;
     PlaybackMode m_playbackMode = PlaybackMode::Sequential;
+    qreal m_playbackRate = 1.0;
     int m_lastNonzeroVolume = 70;
     QPushButton *m_previousButton = nullptr;
     QPushButton *m_nextButton = nullptr;

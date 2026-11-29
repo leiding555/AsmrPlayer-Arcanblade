@@ -1,4 +1,5 @@
 #include "library/ScanRootStore.h"
+#include "filesystem/NativePath.h"
 #include "library/BusinessDatabase.h"
 #include "library/SqliteWriteTransaction.h"
 
@@ -42,15 +43,6 @@ ScanRootSnapshot readSnapshot(QSqlDatabase &database)
     return result;
 }
 
-std::filesystem::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return std::filesystem::path(path.toStdWString());
-#else
-    return std::filesystem::path(QFile::encodeName(path).constData());
-#endif
-}
-
 bool readableDirectory(const std::filesystem::path &path)
 {
     std::error_code error;
@@ -91,7 +83,7 @@ bool confirmedMissingRoot(const QString &input)
     const QFileInfo anchorInfo(anchor);
     if (anchorInfo.isSymLink() || anchorInfo.isJunction()) return false;
     std::error_code error;
-    auto directory = std::filesystem::canonical(nativePath(anchor), error);
+    auto directory = canonicalFilesystemPath(anchor, error);
     if (error || !readableDirectory(directory)) return false;
     QString current = anchor;
     for (const auto &part : parts) {
@@ -99,7 +91,7 @@ bool confirmedMissingRoot(const QString &input)
         current = QDir(current).filePath(part);
         const QFileInfo childInfo(current);
         if (childInfo.isSymLink() || childInfo.isJunction()) return false;
-        const auto child = directory / nativePath(part);
+        const auto child = directory / nativeFilesystemPath(part);
         error.clear();
         const auto status = std::filesystem::symlink_status(child, error);
         if (error == std::errc::no_such_file_or_directory
@@ -107,14 +99,14 @@ bool confirmedMissingRoot(const QString &input)
             // Recheck both the exact absent component and its real, enumerable
             // parent. A disappearing/retargeted ancestor must not count as absence.
             error.clear();
-            const auto parent = std::filesystem::canonical(nativePath(QFileInfo(current).absolutePath()), error);
+            const auto parent = canonicalFilesystemPath(QFileInfo(current).absolutePath(), error);
             if (error || parent != directory || !readableDirectory(parent)) return false;
             error.clear();
             const auto repeated = std::filesystem::symlink_status(child, error);
             if (error != std::errc::no_such_file_or_directory
                 && (error || repeated.type() != std::filesystem::file_type::not_found)) return false;
             error.clear();
-            const auto checkedParent = std::filesystem::canonical(nativePath(QFileInfo(current).absolutePath()), error);
+            const auto checkedParent = canonicalFilesystemPath(QFileInfo(current).absolutePath(), error);
             return !error && checkedParent == directory && readableDirectory(directory);
         }
         if (error || std::filesystem::is_symlink(status) || !std::filesystem::is_directory(status)) return false;

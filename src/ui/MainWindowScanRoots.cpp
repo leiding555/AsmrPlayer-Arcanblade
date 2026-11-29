@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "filesystem/NativePath.h"
 
 #include "library/ScanRootStore.h"
 #include "playback/AudioPlayer.h"
@@ -165,15 +166,11 @@ bool MainWindow::startScanRootSettingsChange(int kind, const QString &root, bool
                     result.errorMessage = QStringLiteral("扫描目录已不可用或配置已变化，无法打开。");
                 } else {
                     std::error_code error;
-#ifdef Q_OS_WIN
-                    const auto path = std::filesystem::path(result.root.toStdWString());
-#else
-                    const auto path = std::filesystem::path(QFile::encodeName(result.root).constData());
-#endif
+                    const auto path = nativeFilesystemPath(result.root);
                     const std::filesystem::directory_iterator entries(path, error);
                     if (error) {
                         result.success = false;
-                        result.errorMessage = QStringLiteral("无法访问扫描目录，未打开。");
+                        result.errorMessage = QStringLiteral("无法访问扫描目录 %1：%2").arg(result.root, filesystemErrorText(error));
                     } else result.directory = info.canonicalFilePath();
                 }
             }
@@ -508,16 +505,13 @@ void MainWindow::applyRootRefreshFinished(const LibraryRootRefreshResult &result
     qsizetype failed = 0, associationFailed = 0;
     const auto &verification = result.workVerification;
     QString failureDetail = result.errorMessage.isEmpty() ? verification.errorMessage : result.errorMessage;
+    QString firstSourceWarning;
     const auto noteItemFailure = [&failureDetail](const LibraryRootRefreshItemResult &item) {
         if (!failureDetail.isEmpty() || (item.outcome != LibraryRootRefreshItemOutcome::Failed
             && item.associationStatus != LibraryAutoAssociationStatus::Failed
             && item.associationStatus != LibraryAutoAssociationStatus::StaleSnapshot)) return;
         const QString reason = item.errorMessage.isEmpty() ? item.diagnostics.value(0) : item.errorMessage;
-        failureDetail = item.directory;
-        if (!reason.isEmpty()) {
-            if (!failureDetail.isEmpty()) failureDetail += QStringLiteral("：");
-            failureDetail += reason;
-        }
+        failureDetail = reason.contains(item.directory) ? reason : item.directory + QStringLiteral("：") + reason;
     };
     failed += verification.failed + (verification.errorMessage.isEmpty() ? 0 : 1);
     if (!verification.errorMessage.isEmpty())
@@ -553,10 +547,14 @@ void MainWindow::applyRootRefreshFinished(const LibraryRootRefreshResult &result
         const bool hasIssue = !root.errorMessage.isEmpty() || root.failed || root.associationFailed
             || interruptedByError;
         const bool reviewRequired = !root.overlapDirectories.isEmpty();
+        const auto warning = std::find_if(root.items.cbegin(), root.items.cend(),
+            [](const auto &item) { return !item.subtitleSourceWarning.isEmpty(); });
+        const bool hasWarning = warning != root.items.cend();
+        if (hasWarning && firstSourceWarning.isEmpty()) firstSourceWarning = warning->subtitleSourceWarning;
         QString shortStatus = root.cancelled ? QStringLiteral("已停止")
             : hasIssue ? QStringLiteral("有异常")
             : incomplete ? QStringLiteral("未完成")
-            : reviewRequired ? QStringLiteral("待确认") : QStringLiteral("完成");
+            : reviewRequired ? QStringLiteral("待确认") : hasWarning ? QStringLiteral("完成（有警告）") : QStringLiteral("完成");
         if (hasIssue && root.cancelled)
             shortStatus += QStringLiteral(" · 有异常");
         if (reviewRequired && shortStatus != QStringLiteral("待确认"))
@@ -571,16 +569,23 @@ void MainWindow::applyRootRefreshFinished(const LibraryRootRefreshResult &result
             if (rootDetails.size() < 200) rootDetails.append(message);
             else ++omitted;
         };
-        for (const auto &message : root.diagnostics) {
-            if (message != root.errorMessage) rootDetail(message);
-        }
+        // Keep actual failed paths visible ahead of per-work and root skipped-file lists.
         for (const auto &item : root.items) {
             noteItemFailure(item);
-            if (!item.errorMessage.isEmpty())
+            if (item.outcome == LibraryRootRefreshItemOutcome::Failed)
+                rootDetail(item.errorMessage.contains(item.directory) ? item.errorMessage
+                    : item.directory + QStringLiteral("：") + item.errorMessage);
+        }
+        for (const auto &item : root.items)
+            if (!item.subtitleSourceWarning.isEmpty()) rootDetail(item.subtitleSourceWarning);
+        for (const auto &message : root.diagnostics)
+            if (message != root.errorMessage) rootDetail(message);
+        for (const auto &item : root.items) {
+            if (!item.errorMessage.isEmpty() && item.outcome != LibraryRootRefreshItemOutcome::Failed)
                 rootDetail(item.directory + QStringLiteral("：") + item.errorMessage);
             for (const auto &message : item.diagnostics) {
-                if (message != item.errorMessage)
-                    rootDetail(item.directory + QStringLiteral("：") + message);
+                if (message != item.errorMessage && message != item.subtitleSourceWarning)
+                    rootDetail(message.contains(item.directory) ? message : item.directory + QStringLiteral("：") + message);
             }
             omitted += item.suppressedDiagnostics;
         }
@@ -605,6 +610,8 @@ void MainWindow::applyRootRefreshFinished(const LibraryRootRefreshResult &result
     m_libraryImportState = result.cancelled ? LibraryImportState::Cancelled
         : error.isEmpty() ? LibraryImportState::Completed : LibraryImportState::Failed;
     m_libraryPanel->setImportState(m_libraryImportState, error, false);
+    if (error.isEmpty() && !firstSourceWarning.isEmpty())
+        m_libraryPanel->setImportError(QStringLiteral("刷新有警告。\n") + firstSourceWarning);
     if (result.cancelled && !error.isEmpty())
         m_libraryPanel->setImportError(error);
     refreshLibrary(); // Preserve browsing and playback identities.

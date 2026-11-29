@@ -26,7 +26,7 @@ struct SubtitleMatchCandidate {
     bool recommended = false; // Named title or same-directory exact digits; may still be ambiguous.
     bool ambiguousVersion = false; // Other strong versions in this track/format pair's language slot.
     QVector<qint64> competingAudioFileIds; // Other candidate owners, ascending stable ID.
-    bool flacOwnershipConflict = false; // Another name-matched owner where at least one side is FLAC.
+    bool independentFormatConflict = false; // A name-matched FLAC or M4A competes with another owner.
     bool autoAssociationAllowed = false; // Advice only; never writes a binding.
 
     bool operator==(const SubtitleMatchCandidate &) const = default;

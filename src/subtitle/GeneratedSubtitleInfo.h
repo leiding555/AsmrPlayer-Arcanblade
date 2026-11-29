@@ -19,6 +19,9 @@ struct GeneratedSubtitleInfo {
 // Bounded synchronous filesystem operations; UI callers must use a worker.
 [[nodiscard]] std::optional<GeneratedSubtitleInfo> readGeneratedSubtitleInfo(const QString &subtitlePath);
 [[nodiscard]] QString generatedSubtitleInfoPath(const QString &directory, const QString &subtitleFileName);
+[[nodiscard]] bool isGeneratedSubtitleInfoFileName(const QString &name);
+// The scanner calls this only for an enumerated ordinary metadata file.
+[[nodiscard]] QString generatedSubtitleInfoReadError(const QString &record);
 // Never replaces a record. Per-subtitle records may be reused after an
 // interrupted publish only when their identity matches and the SRT is absent.
 [[nodiscard]] bool writeGeneratedSubtitleInfo(const QString &directory,

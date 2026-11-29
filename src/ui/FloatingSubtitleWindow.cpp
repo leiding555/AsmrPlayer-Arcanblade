@@ -1,4 +1,5 @@
 #include "ui/FloatingSubtitleWindow.h"
+#include "playback/PlaybackRates.h"
 
 #include <QAbstractButton>
 #include <QCloseEvent>
@@ -487,7 +488,8 @@ void FloatingSubtitleWindow::setPlaybackControlsState(bool playing, bool canTogg
 }
 
 void FloatingSubtitleWindow::setSubtitlePlaybackContext(const QList<SubtitleEntry> &entries,
-                                                       qint64 positionMs, bool playing)
+                                                       qint64 positionMs, bool playing,
+                                                       qreal playbackRate)
 {
     const auto sortedEntries = sortedSubtitleEntries(entries);
     const bool cueChanged = !sameSubtitleEntries(m_autoScrollEntries, sortedEntries);
@@ -507,20 +509,26 @@ void FloatingSubtitleWindow::setSubtitlePlaybackContext(const QList<SubtitleEntr
     const bool resumed = playing && !m_playing;
     m_playbackPositionMs = positionMs;
     m_playing = playing;
-    if (m_autoScrollNeedsAnchor && !m_autoScrollEntries.isEmpty()) {
+    const bool newCueAnchor = m_autoScrollNeedsAnchor && !m_autoScrollEntries.isEmpty();
+    if (newCueAnchor) {
         m_autoScrollNeedsAnchor = false;
         m_autoScrollAnchorMs = positionMs;
         m_autoScrollEndMs = m_autoScrollEntries.first().endMs;
         for (const auto &entry : m_autoScrollEntries)
             m_autoScrollEndMs = qMin(m_autoScrollEndMs, entry.endMs);
-        m_playbackSnapshotClock.restart();
-    } else if (advanced || resumed) {
-        // Repeated snapshots at the same media position do not extend a stalled
-        // player's clock. Pauses contribute no wall time to the scroll position.
-        m_playbackSnapshotClock.restart();
     }
-    if (!m_playing)
+    const qreal rate = PlaybackRates::normalized(playbackRate);
+    if (!playing) {
         m_playbackSnapshotClock.invalidate();
+    } else if (newCueAnchor || advanced || resumed) {
+        m_playbackSnapshotClock.restart();
+        m_rateChangeElapsedMs = 0;
+    } else if (rate != m_playbackRate && m_playbackSnapshotClock.isValid()) {
+        // Project from the reported position at the new rate. A rate change
+        // without media progress must not renew a stalled snapshot's deadline.
+        m_rateChangeElapsedMs = m_playbackSnapshotClock.elapsed();
+    }
+    m_playbackRate = rate;
     updateAutoScroll();
 }
 
@@ -555,14 +563,16 @@ void FloatingSubtitleWindow::updateAutoScroll()
     constexpr qint64 TailHoldMs = 1000;
     constexpr qreal MinimumPixelsPerSecond = 12.0;
     constexpr qreal MaximumPixelsPerSecond = 30.0;
-    constexpr qint64 MaximumExtrapolationMs = 250;
+    constexpr qint64 MaximumWallTimeMs = 250;
     qint64 positionMs = m_playbackPositionMs;
-    const qint64 extrapolationMs = m_playbackSnapshotClock.isValid()
+    const qint64 wallTimeMs = m_playbackSnapshotClock.isValid()
         ? m_playbackSnapshotClock.elapsed() : 0;
+    const qint64 wallTimeAtRateMs = qMax(qint64(0),
+        qMin(wallTimeMs, MaximumWallTimeMs) - m_rateChangeElapsedMs);
+    const qint64 mediaAdvanceMs = qRound64(wallTimeAtRateMs * m_playbackRate);
     positionMs = qMin(positionMs, m_autoScrollEndMs);
     // Bound before adding: valid subtitle timestamps can approach qint64 max.
-    positionMs += qMin(qMin(extrapolationMs, MaximumExtrapolationMs),
-                       m_autoScrollEndMs - positionMs);
+    positionMs += qMin(mediaAdvanceMs, m_autoScrollEndMs - positionMs);
     const qint64 elapsedMs = qMax(qint64(0), positionMs - m_autoScrollAnchorMs - HeadHoldMs);
     const qint64 availableMs = m_autoScrollEndMs - m_autoScrollAnchorMs
         - HeadHoldMs - TailHoldMs;
@@ -580,7 +590,7 @@ void FloatingSubtitleWindow::updateAutoScroll()
     // Do not make that correction visibly pull an already read line backwards.
     bar->setValue(qMax(bar->value(), int(std::floor(distance))));
     if (bar->value() >= bar->maximum() || positionMs >= m_autoScrollEndMs
-        || extrapolationMs >= MaximumExtrapolationMs) {
+        || wallTimeMs >= MaximumWallTimeMs) {
         // New media snapshots restart interpolation; a stalled source leaves
         // neither an advancing subtitle nor a continuously running timer.
         m_autoScrollTimer->stop();

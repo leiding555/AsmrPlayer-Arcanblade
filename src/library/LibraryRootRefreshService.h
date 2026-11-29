@@ -31,6 +31,7 @@ struct LibraryRootRefreshItemResult {
     qsizetype addedBindings = 0;
     qsizetype existingBindings = 0;
     qsizetype manualBindingsPreserved = 0;
+    QString subtitleSourceWarning;
     QStringList diagnostics;
     qsizetype suppressedDiagnostics = 0;
     QString errorMessage;

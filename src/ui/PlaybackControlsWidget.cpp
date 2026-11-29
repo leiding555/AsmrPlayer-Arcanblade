@@ -1,5 +1,6 @@
 #include "ui/PlaybackControlsWidget.h"
 
+#include "playback/PlaybackRates.h"
 #include "ui/CoverArtWidget.h"
 #include "ui/FavoriteIcon.h"
 #include "ui/TimeFormat.h"
@@ -38,6 +39,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace asmr {
 namespace {
@@ -687,6 +689,25 @@ PlaybackControlsWidget::PlaybackControlsWidget(QWidget *parent)
     m_playbackModeButton->setObjectName(QStringLiteral("playbackModeButton"));
     m_volumeButton = new QPushButton(m_transport);
     m_volumeButton->setObjectName(QStringLiteral("playbackVolumeButton"));
+    m_rateButton = new QPushButton(m_transport);
+    m_rateButton->setObjectName(QStringLiteral("playbackRateButton"));
+    m_rateButton->setFixedHeight(32);
+    m_rateButton->installEventFilter(this);
+    m_ratePopup = new PlaybackPopupMenu(this, false);
+    m_ratePopup->setObjectName(QStringLiteral("playbackRateMenu"));
+    m_ratePopup->installEventFilter(this);
+    auto *rateGroup = new QActionGroup(m_ratePopup);
+    for (const qreal rate : PlaybackRates::values) {
+        auto *action = m_ratePopup->addAction(QString::number(rate) + QStringLiteral("×"));
+        action->setCheckable(true);
+        action->setData(rate);
+        rateGroup->addAction(action);
+    }
+    connect(rateGroup, &QActionGroup::triggered, this, [this](QAction *action) {
+        setPlaybackRate(m_playbackRate);
+        emit playbackRateChangeRequested(action->data().toReal());
+    });
+    setPlaybackRate(1.0);
     m_playbackModePopup = new PlaybackPopupMenu(this, true);
     m_playbackModePopup->setObjectName(QStringLiteral("playbackModeMenu"));
     m_playbackModePopup->setAttribute(Qt::WA_NoMouseReplay);
@@ -784,6 +805,7 @@ PlaybackControlsWidget::PlaybackControlsWidget(QWidget *parent)
     transportRow->addWidget(m_playPauseButton);
     transportRow->addWidget(m_nextButton);
     transportRow->addWidget(m_volumeButton);
+    transportRow->addWidget(m_rateButton);
     transportRow->addStretch();
 
     m_timeline = new QWidget(this);
@@ -865,7 +887,6 @@ PlaybackControlsWidget::PlaybackControlsWidget(QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     // A previous wide grid must not clamp the resize before compact placement.
     layout->setSizeConstraint(QLayout::SetNoConstraint);
-    layout->setContentsMargins(18, 14, 18, 14);
     layout->setSpacing(8);
     layout->addLayout(m_barLayout);
     updateBarLayout();
@@ -878,7 +899,8 @@ PlaybackControlsWidget::PlaybackControlsWidget(QWidget *parent)
     setTabOrder(m_previousButton, m_playPauseButton);
     setTabOrder(m_playPauseButton, m_nextButton);
     setTabOrder(m_nextButton, m_volumeButton);
-    setTabOrder(m_volumeButton, m_seekSlider);
+    setTabOrder(m_volumeButton, m_rateButton);
+    setTabOrder(m_rateButton, m_seekSlider);
     setTabOrder(m_seekSlider, m_selectSubtitleButton);
     setTabOrder(m_selectSubtitleButton, m_toggleFloatingButton);
     setTabOrder(m_toggleFloatingButton, m_toggleSubtitlePanelButton);
@@ -907,6 +929,9 @@ PlaybackControlsWidget::PlaybackControlsWidget(QWidget *parent)
     });
     connect(m_volumeButton, &QPushButton::clicked, this, [this] {
         togglePopup(m_volumePopup, m_volumeButton);
+    });
+    connect(m_rateButton, &QPushButton::clicked, this, [this] {
+        togglePopup(m_ratePopup, m_rateButton);
     });
     connect(m_muteButton, &QPushButton::clicked, this, [this] {
         m_volumeSlider->setValue(m_volumeSlider->value() > 0 ? 0 : m_lastNonzeroVolume);
@@ -1062,35 +1087,50 @@ void PlaybackControlsWidget::hideEvent(QHideEvent *event)
 
 void PlaybackControlsWidget::hidePopups()
 {
-    for (auto *popup : {m_playbackModePopup, m_volumePopup})
+    for (auto *popup : {m_playbackModePopup, m_volumePopup, m_ratePopup})
         if (popup) popup->hide();
 }
 
 void PlaybackControlsWidget::updateBarLayout()
 {
-    const int mode = width() < 540 ? 0 : width() < 680 ? 1 : 2;
-    if (m_barLayoutMode == mode)
+    enum BarWidth { Smallest, Compact, Medium, Wide };
+    const BarWidth mode = width() < 400 ? Smallest : width() < 540 ? Compact : width() < 680 ? Medium : Wide;
+    // Reserve the longest preset even at 1× so choosing a rate never shifts the transport.
+    const auto rateFont = m_rateButton->fontMetrics();
+    int rateWidth = 44;
+    for (const auto *action : m_ratePopup->actions())
+        rateWidth = std::max(rateWidth, rateFont.horizontalAdvance(action->text()) + 6);
+    if (m_barLayoutMode == mode && m_rateButton->minimumWidth() == rateWidth)
         return;
     m_barLayoutMode = mode;
-    const int spacing = mode == 0 ? 6 : 10;
-    m_transport->layout()->setSpacing(spacing);
+    m_rateButton->setFixedWidth(rateWidth);
+    const bool compact = mode <= Compact;
+    const int horizontalPadding = compact ? 8 : 18;
+    layout()->setContentsMargins(horizontalPadding, 14, horizontalPadding, 14);
+    m_transport->layout()->setSpacing(compact ? 2 : 10);
     // On wide layouts keep play/pause centered over the timeline.
-    const int rightMargin = mode == 2 ? m_favoriteButton->width() + spacing : 0;
-    m_transport->layout()->setContentsMargins(0, 0, rightMargin, 0);
-    m_coverLabel->setFixedSize(mode == 0 ? 48 : 64, mode == 0 ? 48 : 64);
+    const int leftMargin = mode == Wide ? m_rateButton->width() - m_favoriteButton->width() : 0;
+    m_transport->layout()->setContentsMargins(leftMargin, 0, 0, 0);
+    m_coverLabel->setFixedSize(compact ? 48 : 64, compact ? 48 : 64);
     m_coverButton->setGeometry(m_coverLabel->rect());
     for (auto *widget : {m_identity, m_transport, m_timeline, m_auxiliary})
         m_barLayout->removeWidget(widget);
-    if (mode == 0) {
-        m_barLayout->setHorizontalSpacing(12);
+    if (compact) {
+        m_barLayout->setHorizontalSpacing(4);
         m_barLayout->addWidget(m_identity, 0, 0);
-        m_barLayout->addWidget(m_transport, 0, 1);
-        m_barLayout->addWidget(m_timeline, 1, 0, 1, 2);
-        m_barLayout->addWidget(m_auxiliary, 2, 0, 1, 2);
+        if (mode == Smallest) {
+            m_barLayout->addWidget(m_auxiliary, 0, 1);
+            m_barLayout->addWidget(m_transport, 1, 0, 1, 2);
+            m_barLayout->addWidget(m_timeline, 2, 0, 1, 2);
+        } else {
+            m_barLayout->addWidget(m_transport, 0, 1);
+            m_barLayout->addWidget(m_timeline, 1, 0, 1, 2);
+            m_barLayout->addWidget(m_auxiliary, 2, 0, 1, 2);
+        }
         m_barLayout->setColumnStretch(0, 1);
         m_barLayout->setColumnStretch(1, 0);
         m_barLayout->setColumnStretch(2, 0);
-    } else if (mode == 1) {
+    } else if (mode == Medium) {
         m_barLayout->setHorizontalSpacing(12);
         m_barLayout->addWidget(m_identity, 0, 0);
         m_barLayout->addWidget(m_transport, 0, 1);
@@ -1218,6 +1258,20 @@ void PlaybackControlsWidget::updateVolumeDisplay()
                                       : QStringLiteral("取消静音，恢复至 %1%").arg(m_lastNonzeroVolume));
 }
 
+void PlaybackControlsWidget::setPlaybackRate(qreal rate)
+{
+    m_playbackRate = PlaybackRates::normalized(rate);
+    for (auto *action : m_ratePopup->actions()) {
+        const bool current = action->data().toReal() == m_playbackRate;
+        action->setChecked(current);
+        if (current) {
+            m_rateButton->setText(action->text());
+            m_rateButton->setAccessibleName(QStringLiteral("播放倍速：%1").arg(action->text()));
+            m_rateButton->setToolTip(m_rateButton->accessibleName());
+        }
+    }
+}
+
 void PlaybackControlsWidget::togglePopup(QMenu *popup, QPushButton *opener)
 {
     if (popup->isVisible()) {
@@ -1225,7 +1279,7 @@ void PlaybackControlsWidget::togglePopup(QMenu *popup, QPushButton *opener)
         opener->setFocus(Qt::PopupFocusReason);
         return;
     }
-    for (auto *other : {m_playbackModePopup, m_volumePopup})
+    for (auto *other : {m_playbackModePopup, m_volumePopup, m_ratePopup})
         if (other != popup) other->hide();
     opener->setFocus(Qt::PopupFocusReason);
     const QRect anchor(opener->mapToGlobal(QPoint()), opener->size());
@@ -1246,6 +1300,8 @@ void PlaybackControlsWidget::togglePopup(QMenu *popup, QPushButton *opener)
 
 bool PlaybackControlsWidget::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_rateButton && event->type() == QEvent::FontChange && m_barLayout)
+        updateBarLayout();
     if (watched == m_coverLabel && event->type() == QEvent::Resize)
         m_coverButton->setGeometry(m_coverLabel->rect());
     if (watched == window() && (event->type() == QEvent::Move
@@ -1267,18 +1323,19 @@ bool PlaybackControlsWidget::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
     }
-    if ((watched == m_playbackModePopup || watched == m_volumePopup)
+    if ((watched == m_playbackModePopup || watched == m_volumePopup || watched == m_ratePopup)
         && event->type() == QEvent::MouseButtonPress) {
         auto *popup = static_cast<QMenu *>(watched);
         const QPoint point = static_cast<QMouseEvent *>(event)->globalPosition().toPoint();
         if (!popup->frameGeometry().contains(point)) {
-            for (auto *opener : {m_playbackModeButton, m_volumeButton}) {
+            for (const auto &[opener, target] : {std::pair{m_playbackModeButton, m_playbackModePopup},
+                                                 std::pair{m_volumeButton, m_volumePopup},
+                                                 std::pair{m_rateButton, m_ratePopup}}) {
                 const QRect rect(opener->mapToGlobal(QPoint()), opener->size());
                 if (!rect.contains(point)) continue;
                 popup->hide();
                 if (!opener->isEnabled()) return true;
                 opener->setFocus(Qt::MouseFocusReason);
-                auto *target = opener == m_volumeButton ? m_volumePopup : m_playbackModePopup;
                 if (target != popup) {
                     QTimer::singleShot(0, this, [this, target, opener] {
                         if (opener->isVisible() && opener->isEnabled()) togglePopup(target, opener);

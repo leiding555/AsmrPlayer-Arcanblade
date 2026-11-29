@@ -302,11 +302,16 @@ bool sameDirectory(const PreparedFile &left, const PreparedFile &right)
 #endif
 }
 
+bool supportsFormatPairing(const PreparedFile &audio)
+{
+    return audio.extension == u"wav" || audio.extension == u"mp3";
+}
+
 QHash<qint64, qint64> audioPartners(const QMap<qint64, PreparedFile> &audioFiles)
 {
     QHash<QString, QVector<qint64>> groups;
     for (const auto &file : audioFiles) {
-        if (file.extension == QStringLiteral("wav") || file.extension == QStringLiteral("mp3"))
+        if (supportsFormatPairing(file))
             groups[file.stem.key].append(file.id);
     }
     QHash<qint64, qint64> result;
@@ -377,7 +382,7 @@ SubtitleMatchResult SubtitleMatcher::match(const LibraryWork &work, const QVecto
     const auto partners = audioPartners(audioFiles);
     QHash<qint64, QVector<qint64>> owners;
     QHash<qint64, QSet<qint64>> namedOwners;
-    QSet<qint64> subtitlesMatchingFlac;
+    QSet<qint64> subtitlesWithIndependentOwner;
     for (const auto &audio : std::as_const(audioFiles)) {
         TrackSubtitleMatches track;
         track.audioFileId = audio.id;
@@ -402,21 +407,21 @@ SubtitleMatchResult SubtitleMatcher::match(const LibraryWork &work, const QVecto
             owners[subtitle.id].push_back(audio.id);
             if (candidate.recommended) {
                 namedOwners[subtitle.id].insert(audio.id);
-                if (audio.extension == u"flac")
-                    subtitlesMatchingFlac.insert(subtitle.id);
+                if (!supportsFormatPairing(audio))
+                    subtitlesWithIndependentOwner.insert(subtitle.id);
             }
         }
         result.tracks.push_back(std::move(track));
     }
     QHash<qint64, QHash<QString, QSet<qint64>>> strongVersions;
     for (const auto &track : result.tracks) {
-        const bool flac = audioFiles.constFind(track.audioFileId)->extension == u"flac";
+        const bool independent = !supportsFormatPairing(audioFiles.constFind(track.audioFileId).value());
         const auto groupId = std::min(track.audioFileId, partners.value(track.audioFileId, track.audioFileId));
         for (const auto &candidate : track.candidates) {
             if (!candidate.recommended) continue;
             // A generic subtitle claimed by multiple named tracks cannot
-            // disqualify an explicitly named FLAC subtitle in the same language.
-            if (flac && candidate.rule != SubtitleMatchRule::MediaExtensionStem
+            // disqualify an explicitly named FLAC or M4A subtitle in the same language.
+            if (independent && candidate.rule != SubtitleMatchRule::MediaExtensionStem
                 && namedOwners.value(candidate.subtitleFileId).size() > 1) continue;
             strongVersions[groupId][languageSlot(candidate.language)].insert(candidate.subtitleFileId);
         }
@@ -431,15 +436,16 @@ SubtitleMatchResult SubtitleMatcher::match(const LibraryWork &work, const QVecto
             candidate.competingAudioFileIds = owners.value(candidate.subtitleFileId);
             candidate.competingAudioFileIds.removeAll(track.audioFileId);
             if (partner) candidate.competingAudioFileIds.removeAll(partner);
-            candidate.flacOwnershipConflict = candidate.recommended && subtitlesMatchingFlac.contains(candidate.subtitleFileId)
+            candidate.independentFormatConflict = candidate.recommended
+                && subtitlesWithIndependentOwner.contains(candidate.subtitleFileId)
                 && namedOwners.value(candidate.subtitleFileId).size() > 1;
             if (candidate.rule == SubtitleMatchRule::MediaExtensionStem) {
                 // A track number alone cannot claim another track's explicitly
-                // named FLAC subtitle, or claim its explicitly named WAV/MP3 from FLAC.
+                // named subtitle when one of the tracks is outside the WAV/MP3 pair.
                 const auto strong = namedOwners.value(candidate.subtitleFileId);
                 candidate.competingAudioFileIds.removeIf([&](qint64 id) {
                     const auto &other = audioFiles.constFind(id).value();
-                    return (audio.extension == u"flac" || other.extension == u"flac") && !strong.contains(id);
+                    return (!supportsFormatPairing(audio) || !supportsFormatPairing(other)) && !strong.contains(id);
                 });
             }
             // Numeric filenames require a parseable subtitle before writing a binding.
@@ -464,6 +470,12 @@ SubtitleMatchResult SubtitleMatcher::match(const LibraryWork &work, const QVecto
                 return rawOrder < 0;
             return left.subtitleFileId < right.subtitleFileId;
         });
+        if (audio.extension == u"m4a") {
+            // Prefer an explicit M4A version when choosing between playable recommendations.
+            std::stable_partition(track.candidates.begin(), track.candidates.end(), [](const auto &candidate) {
+                return candidate.recommended && candidate.rule == SubtitleMatchRule::MediaExtensionStem;
+            });
+        }
     }
     result.rejectedFileIds = rejected.values();
     std::sort(result.rejectedFileIds.begin(), result.rejectedFileIds.end());

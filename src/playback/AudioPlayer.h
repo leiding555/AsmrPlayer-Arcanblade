@@ -39,6 +39,7 @@ public:
     [[nodiscard]] qint64 position() const;
     [[nodiscard]] qint64 duration() const;
     [[nodiscard]] bool isSeekable() const;
+    [[nodiscard]] qreal playbackRate() const { return m_playbackRate; }
 
     void setLocalFile(const QString &path);
     void play();
@@ -46,6 +47,7 @@ public:
     void stop();
     void setPosition(qint64 position);
     void setVolumePercent(int volume);
+    void setPlaybackRate(qreal rate);
 
     void setPreferredOutput(QByteArray id, QString name);
     [[nodiscard]] const QByteArray &preferredOutputId() const { return m_preferredOutputId; }
@@ -73,6 +75,7 @@ signals:
     void durationChanged(qint64 duration);
     void seekableChanged(bool seekable);
     void positionChanged(qint64 position);
+    void playbackRateChanged(qreal rate);
     void playbackStateChanged(QMediaPlayer::PlaybackState state);
     void errorOccurred(const QString &message);
     void outputConfigurationChanged();
@@ -80,6 +83,7 @@ signals:
     void outputTestFinished(const QString &status);
 
 private:
+    void updatePlaybackRate();
     void synchronizeOutput(const QString &reason, bool preferenceChanged = false);
     void finishOutputTest(const QString &status);
     void diagnosticEvent(const QString &event, QJsonObject fields = {});
@@ -88,6 +92,8 @@ private:
 
     QMediaPlayer *m_player;
     QAudioOutput *m_audioOutput;
+    qreal m_requestedPlaybackRate = 1.0;
+    qreal m_playbackRate = 1.0;
     QByteArray m_preferredOutputId;
     QString m_preferredOutputName;
     bool m_outputAvailable = false;

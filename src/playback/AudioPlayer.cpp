@@ -1,6 +1,7 @@
 #include "playback/AudioPlayer.h"
 #include "playback/DirectSoundOutputTest.h"
 #include "playback/PlaybackDiagnosticLog.h"
+#include "playback/PlaybackRates.h"
 
 #include <QAudioBuffer>
 #include <QAudioDevice>
@@ -95,11 +96,23 @@ AudioPlayer::AudioPlayer(QObject *parent)
       m_audioOutput(new QAudioOutput(this))
 {
     m_player->setAudioOutput(m_audioOutput);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    if (m_player->pitchCompensationAvailability() == QMediaPlayer::PitchCompensationAvailability::Available)
+        m_player->setPitchCompensation(true);
+#endif
     m_audioOutput->setVolume(0.70f);
     m_outputAvailable = !m_audioOutput->device().isNull();
 
-    connect(m_player, &QMediaPlayer::mediaStatusChanged,
-            this, &AudioPlayer::mediaStatusChanged);
+    connect(m_player, &QMediaPlayer::playbackRateChanged, this, &AudioPlayer::updatePlaybackRate);
+    connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        // Some backends accept a rate only after loading the new source.
+        if (status == QMediaPlayer::LoadedMedia
+            && PlaybackRates::normalized(m_player->playbackRate()) != m_requestedPlaybackRate) {
+            m_player->setPlaybackRate(m_requestedPlaybackRate);
+        }
+        updatePlaybackRate();
+        emit mediaStatusChanged(status);
+    });
     connect(m_player, &QMediaPlayer::durationChanged,
             this, &AudioPlayer::durationChanged);
     connect(m_player, &QMediaPlayer::seekableChanged,
@@ -288,6 +301,28 @@ void AudioPlayer::setVolumePercent(int volume)
 {
     diagnosticEvent(QStringLiteral("volume_requested"), {{QStringLiteral("percent"), volume}});
     m_audioOutput->setVolume(static_cast<float>(volume) / 100.0f);
+}
+
+void AudioPlayer::setPlaybackRate(qreal rate)
+{
+    m_requestedPlaybackRate = PlaybackRates::normalized(rate);
+    m_player->setPlaybackRate(m_requestedPlaybackRate);
+    updatePlaybackRate();
+}
+
+void AudioPlayer::updatePlaybackRate()
+{
+    const auto status = m_player->mediaStatus();
+    // Before a playable source is ready, show the choice for the next track.
+    // During playback only report the actual rate accepted by the backend.
+    const bool waitingForSource = status == QMediaPlayer::NoMedia
+        || status == QMediaPlayer::LoadingMedia || status == QMediaPlayer::InvalidMedia;
+    const qreal rate = waitingForSource ? m_requestedPlaybackRate
+                                        : PlaybackRates::normalized(m_player->playbackRate());
+    if (rate == m_playbackRate)
+        return;
+    m_playbackRate = rate;
+    emit playbackRateChanged(rate);
 }
 
 void AudioPlayer::setPreferredOutput(QByteArray id, QString name)

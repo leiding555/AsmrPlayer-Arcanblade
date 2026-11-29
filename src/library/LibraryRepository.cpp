@@ -1,4 +1,5 @@
 #include "library/LibraryRepository.h"
+#include "filesystem/NativePath.h"
 #include "library/BusinessDatabase.h"
 #include "playback/AudioFormats.h"
 
@@ -241,22 +242,13 @@ bool cleanRelativePath(const QString &input, QString &cleaned)
     return cleaned != QStringLiteral(".") && !cleaned.startsWith(QStringLiteral("../"));
 }
 
-std::filesystem::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return std::filesystem::path(path.toStdWString());
-#else
-    return std::filesystem::path(QFile::encodeName(path).constData());
-#endif
-}
-
 // Case folding is deliberately conservative: different spellings sharing a key
 // are accepted only when the filesystem can prove both identify the same file.
 // In particular, a missing old spelling is not proof of a case-only rename.
 bool sameExistingFile(const QString &first, const QString &second)
 {
     std::error_code error;
-    const bool same = std::filesystem::equivalent(nativePath(first), nativePath(second), error);
+    const bool same = std::filesystem::equivalent(nativeFilesystemPath(first), nativeFilesystemPath(second), error);
     return !error && same;
 }
 

@@ -79,6 +79,9 @@ QWidget#playbackControls QPushButton[playbackTransportAction="true"],
 QWidget#playbackControls QPushButton[playbackAuxiliary="true"] {
     min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px;
     padding: 0; background: transparent; border-color: transparent; }
+QPushButton#playbackRateButton {
+    padding: 0; background: transparent; border-color: transparent; }
+QPushButton#playbackRateButton:hover,
 QWidget#playbackControls QPushButton[playbackTransportAction="true"]:hover,
 QWidget#playbackControls QPushButton[playbackAuxiliary="true"]:hover { background: #303A42; }
 QWidget#playbackControls QPushButton[playbackAuxiliary="true"]:checked {
@@ -92,10 +95,11 @@ QWidget#playbackControls QPushButton[playbackQueueAction="true"]:checked {
 QFrame#playbackQueuePanel { background: #1F232A; border: 1px solid #46515D; border-radius: 10px; }
 QLabel#playbackQueueTitle { font-size: 16px; font-weight: 600; }
 QWidget#playbackControls QPushButton[buttonKeyboardFocus="true"]:focus:enabled { border-color: #69C8A5; }
-QMenu#playbackModeMenu, QMenu#playbackVolumeMenu {
+QMenu#playbackModeMenu, QMenu#playbackVolumeMenu, QMenu#playbackRateMenu {
     background: transparent; border: none; border-radius: 0; padding: 4px; }
 QMenu#playbackModeMenu { font-size: 14px; }
 QMenu#playbackModeMenu::item { padding: 10px 8px; min-width: 136px; }
+QMenu#playbackRateMenu::item { padding: 6px 18px 6px 24px; min-width: 36px; }
 QMenu#playbackModeMenu::separator { height: 1px; background: #414141; margin: 4px 4px; }
 QWidget#playbackVolumeContent { background: #282828; border: none; }
 QLabel#playbackVolumePercentLabel { color: #FFFFFF; font-size: 16px; min-width: 42px; }
@@ -157,10 +161,10 @@ QMenu::item { padding: 8px 20px; }
 QMenu::item:selected { background: #244B40; }
 QMenu::item:disabled { color: #69717D; }
 QMenu::separator { height: 1px; background: #39414B; margin: 5px 9px; }
-QMenu#windowCloseBehaviorMenu::indicator {
+QMenu#windowCloseBehaviorMenu::indicator, QMenu#playbackRateMenu::indicator {
     width: 8px; height: 8px; left: 6px;
     border: none; border-radius: 4px; background: transparent; }
-QMenu#windowCloseBehaviorMenu::indicator:checked { background: #69C8A5; }
+QMenu#windowCloseBehaviorMenu::indicator:checked, QMenu#playbackRateMenu::indicator:checked { background: #69C8A5; }
 QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit { background: #181D23; border: 1px solid #46515D;
     border-radius: 4px; padding: 5px; selection-background-color: #244B40; }
 QComboBox, QSpinBox, QDoubleSpinBox { padding-right: 31px; min-height: 20px; }

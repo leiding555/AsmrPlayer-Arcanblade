@@ -41,6 +41,7 @@ enum class ScanDiagnosticCode {
     AccessDenied,
     DirectoryReadFailed,
     MetadataFailed,
+    SubtitleSourceReadFailed,
     LinkSkipped,
     UnsupportedFile,
     UnsupportedEntry,
@@ -55,6 +56,7 @@ struct ScanDiagnostic {
     QString absolutePath;
     QString relativePath;
     QString message;
+    [[nodiscard]] QString displayText() const;
 };
 
 struct DirectoryScanOptions {
@@ -78,6 +80,7 @@ struct DirectoryScanResult {
     // PartialFailure retains explicitly incomplete discoveries. Cancelled,
     // LimitExceeded and Failed expose no discovered file records.
     bool isComplete() const;
+    [[nodiscard]] QString subtitleSourceWarning() const;
 };
 
 class DirectoryScanner final {

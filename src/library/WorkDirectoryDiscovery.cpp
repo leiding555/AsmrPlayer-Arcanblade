@@ -1,4 +1,5 @@
 #include "WorkDirectoryDiscovery.h"
+#include "filesystem/NativePath.h"
 
 #include "library/NaturalSort.h"
 
@@ -17,15 +18,6 @@ namespace asmr {
 namespace {
 
 namespace fs = std::filesystem;
-
-fs::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return fs::path(path.toStdWString());
-#else
-    return fs::path(QFile::encodeName(path).constData());
-#endif
-}
 
 QString qtPath(const fs::path &path)
 {
@@ -125,11 +117,11 @@ WorkDirectoryDiscoveryResult WorkDirectoryDiscovery::discover(
 
     const auto checkRoot = [&]() {
         std::error_code error;
-        const auto status = fs::symlink_status(nativePath(result.rootDirectory), error);
+        const auto status = fs::symlink_status(nativeFilesystemPath(result.rootDirectory), error);
         if (error || !fs::exists(status)) {
             fail(error ? QStringLiteral("无法检查总目录 %1：%2")
                              .arg(result.rootDirectory,
-                                  QString::fromLocal8Bit(error.message().c_str()))
+                                  filesystemErrorText(error))
                        : QStringLiteral("总目录不存在：%1").arg(result.rootDirectory));
             return false;
         }
@@ -147,12 +139,12 @@ WorkDirectoryDiscoveryResult WorkDirectoryDiscovery::discover(
         return result;
 
     std::error_code error;
-    fs::directory_iterator iterator(nativePath(result.rootDirectory),
+    fs::directory_iterator iterator(nativeFilesystemPath(result.rootDirectory),
                                     fs::directory_options::none, error);
     const fs::directory_iterator end;
     if (error) {
         fail(QStringLiteral("无法读取总目录 %1：%2")
-                 .arg(result.rootDirectory, QString::fromLocal8Bit(error.message().c_str())));
+                 .arg(result.rootDirectory, filesystemErrorText(error)));
         return result;
     }
 
@@ -166,7 +158,7 @@ WorkDirectoryDiscoveryResult WorkDirectoryDiscovery::discover(
             return result;
         }
         const QString name = qtPath(iterator->path().filename());
-        const QString path = QDir::cleanPath(qtPath(iterator->path()));
+        const QString path = QDir(result.rootDirectory).filePath(name);
         // A first-level entry must remain a direct component of this root.
         if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral("..")
             || name.contains(u'/')
@@ -181,7 +173,7 @@ WorkDirectoryDiscoveryResult WorkDirectoryDiscovery::discover(
         iterator.increment(error);
         if (error) {
             fail(QStringLiteral("总目录枚举未完成 %1：%2")
-                     .arg(result.rootDirectory, QString::fromLocal8Bit(error.message().c_str())));
+                     .arg(result.rootDirectory, filesystemErrorText(error)));
             return result;
         }
     }
@@ -223,10 +215,10 @@ WorkDirectoryDiscoveryResult WorkDirectoryDiscovery::discover(
         if (cancelled())
             return result;
         error.clear();
-        const auto status = fs::symlink_status(nativePath(entry.directory), error);
+        const auto status = fs::symlink_status(nativeFilesystemPath(entry.directory), error);
         if (error || !fs::exists(status)) {
             fail(error ? QStringLiteral("无法检查总目录项 %1：%2")
-                             .arg(entry.directory, QString::fromLocal8Bit(error.message().c_str()))
+                             .arg(entry.directory, filesystemErrorText(error))
                        : QStringLiteral("总目录项在枚举过程中已消失：%1").arg(entry.directory));
             return result;
         }

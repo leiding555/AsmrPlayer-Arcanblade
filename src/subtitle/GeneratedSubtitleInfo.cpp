@@ -1,4 +1,5 @@
 #include "subtitle/GeneratedSubtitleInfo.h"
+#include "filesystem/NativePath.h"
 #include "playback/AudioFormats.h"
 
 #include <QDir>
@@ -8,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <filesystem>
 #include <system_error>
 #ifdef Q_OS_WIN
@@ -22,16 +24,21 @@ namespace {
 const QString RecordName = QStringLiteral(".arcanblade-subtitle.json");
 const QString Owner = QStringLiteral("Arcanblade.GeneratedSubtitle.v1");
 constexpr qint64 RecordLimit = 16 * 1024;
-bool ordinaryPath(QString path)
+bool ordinaryPath(QString path, QString *error = nullptr)
 {
     if (!QDir::isAbsolutePath(path))
         return false;
     path = QDir::cleanPath(path);
     for (;;) {
 #ifdef Q_OS_WIN
-        const DWORD attributes = GetFileAttributesW(
-            reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()));
-        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        const auto native = nativeFilesystemPath(path);
+        const DWORD attributes = GetFileAttributesW(native.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            const auto code = GetLastError();
+            if (error) *error = filesystemErrorText({int(code), std::system_category()});
+            return false;
+        }
+        if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
             return false;
 #else
         if (!QFileInfo::exists(path) || QFileInfo(path).isSymLink())
@@ -110,25 +117,61 @@ bool failure(QString *error, const QString &message)
 bool definitelyMissing(const QString &path)
 {
     std::error_code error;
-#ifdef Q_OS_WIN
-    const auto status = std::filesystem::symlink_status(std::filesystem::path(path.toStdWString()), error);
-#else
-    const auto status = std::filesystem::symlink_status(std::filesystem::path(QFile::encodeName(path).constData()), error);
-#endif
+    const auto status = std::filesystem::symlink_status(nativeFilesystemPath(path), error);
     return (!error && status.type() == std::filesystem::file_type::not_found)
         || error == std::errc::no_such_file_or_directory;
 }
 std::optional<GeneratedSubtitleInfo> readInfoRecord(const QString &record, const QString &subtitleFileName,
-    bool requireLanguage = false)
+    bool requireLanguage = false, QString *error = nullptr)
 {
-    if (!ordinaryPath(record) || !QFileInfo(record).isFile()) return std::nullopt;
+    if (error) *error = QStringLiteral("来源记录不是可读取的普通文件。");
+    if (!ordinaryPath(record, error)) return std::nullopt;
+#ifdef Q_OS_WIN
+    const auto native = nativeFilesystemPath(record);
+    const HANDLE handle = CreateFileW(native.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        const auto code = GetLastError();
+        if (error) *error = filesystemErrorText({int(code), std::system_category()});
+        return std::nullopt;
+    }
+    const auto close = qScopeGuard([handle] { CloseHandle(handle); });
+    QByteArray bytes(RecordLimit + 1, Qt::Uninitialized);
+    DWORD total = 0;
+    while (total < bytes.size()) {
+        DWORD count = 0;
+        if (!ReadFile(handle, bytes.data() + total, DWORD(bytes.size() - total), &count, nullptr)) {
+            const auto code = GetLastError();
+            if (error) *error = filesystemErrorText({int(code), std::system_category()});
+            return std::nullopt;
+        }
+        if (!count) break;
+        total += count;
+    }
+    bytes.resize(total);
+#else
+    if (!QFileInfo(record).isFile()) return std::nullopt;
     QFile file(record);
-    if (!file.open(QIODevice::ReadOnly) || file.isSequential() || file.size() <= 0 || file.size() > RecordLimit)
+    if (!file.open(QIODevice::ReadOnly) || file.isSequential()) {
+        if (error) *error = file.errorString();
         return std::nullopt;
+    }
     const QByteArray bytes = file.read(RecordLimit + 1);
-    if (file.error() != QFileDevice::NoError || bytes.size() > RecordLimit || !file.atEnd())
+    if (file.error() != QFileDevice::NoError) {
+        if (error) *error = file.errorString();
         return std::nullopt;
-    const auto document = QJsonDocument::fromJson(bytes);
+    }
+#endif
+    if (bytes.size() > RecordLimit) {
+        if (error) *error = QStringLiteral("来源记录超过 16 KiB。");
+        return std::nullopt;
+    }
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(bytes, &parseError);
+    if (error) *error = parseError.error == QJsonParseError::NoError
+        ? QStringLiteral("来源记录的字段或字幕文件名无效。")
+        : QStringLiteral("JSON 解析失败（字节 %1）：%2").arg(parseError.offset).arg(parseError.errorString());
     if (!document.isObject()) return std::nullopt;
     const auto object = document.object();
     if (object.value(QStringLiteral("owner")).toString() != Owner
@@ -148,11 +191,31 @@ std::optional<GeneratedSubtitleInfo> readInfoRecord(const QString &record, const
         object.value(QStringLiteral("language")).toString(),
         object.value(QStringLiteral("translationService")).toString(),
         object.value(QStringLiteral("translationModel")).toString()};
-    if (!completed.endsWith(QLatin1Char('Z')) || !validInfo(info) || info.subtitleFileName != subtitleFileName)
+    if (!completed.endsWith(QLatin1Char('Z')) || !validInfo(info)
+        || (!subtitleFileName.isEmpty() && info.subtitleFileName != subtitleFileName))
         return std::nullopt;
     if (info.language.isEmpty()) info.language = generationLanguage(info.mode);
     return info;
 }
+}
+
+bool isGeneratedSubtitleInfoFileName(const QString &name)
+{
+    if (!name.startsWith(QStringLiteral(".arcanblade-subtitle"))) return false;
+    static const QRegularExpression pattern(QStringLiteral("\\A\\.arcanblade-subtitle-[0-9a-f]{64}\\.json\\z"));
+    return name == RecordName || pattern.match(name).hasMatch();
+}
+
+QString generatedSubtitleInfoReadError(const QString &record)
+{
+    const QFileInfo file(record);
+    const bool perSubtitle = file.fileName() != RecordName;
+    QString error;
+    const auto info = readInfoRecord(record, {}, perSubtitle, &error);
+    if (!info) return error;
+    if (perSubtitle && generatedSubtitleInfoPath(file.absolutePath(), info->subtitleFileName) != record)
+        return QStringLiteral("来源记录的文件名与字幕名称不匹配。");
+    return {};
 }
 
 QString generatedSubtitleInfoPath(const QString &directory, const QString &subtitleFileName)
@@ -174,8 +237,7 @@ std::optional<GeneratedSubtitleInfo> readGeneratedSubtitleInfo(const QString &su
     const auto directory = QFileInfo(subtitlePath).absolutePath();
     const auto itemRecord = generatedSubtitleInfoPath(directory, QFileInfo(subtitlePath).fileName());
     // An invalid per-file record must not borrow a legacy neighbouring record.
-    const QString record = QFileInfo::exists(itemRecord) || QFileInfo(itemRecord).isSymLink()
-        ? itemRecord : QDir(directory).filePath(RecordName);
+    const QString record = definitelyMissing(itemRecord) ? QDir(directory).filePath(RecordName) : itemRecord;
     return readInfoRecord(record, QFileInfo(subtitlePath).fileName(), record == itemRecord);
 }
 

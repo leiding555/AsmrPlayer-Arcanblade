@@ -1,4 +1,5 @@
 #include "library/LibraryImportService.h"
+#include "filesystem/NativePath.h"
 #include "library/WorkDirectoryDiscovery.h"
 #include "library/SubtitleTranslationCleanup.h"
 #include "library/WorkReferenceRepository.h"
@@ -270,31 +271,22 @@ private:
         }
     }
 
-    static std::filesystem::path nativePath(const QString &path)
-    {
-#ifdef Q_OS_WIN
-        return std::filesystem::path(path.toStdWString());
-#else
-        return std::filesystem::path(QFile::encodeName(path).constData());
-#endif
-    }
-
     static bool sameDirectory(const QString &first, const QString &second)
     {
         std::error_code error;
-        return std::filesystem::equivalent(nativePath(first), nativePath(second), error) && !error;
+        return std::filesystem::equivalent(nativeFilesystemPath(first), nativeFilesystemPath(second), error) && !error;
     }
 
     bool missingPathStillConfirmed() const
     {
         namespace fs = std::filesystem;
         std::error_code error;
-        const auto root = fs::symlink_status(nativePath(m_scanRoot), error);
+        const auto root = fs::symlink_status(nativeFilesystemPath(m_scanRoot), error);
         const QFileInfo rootInfo(m_scanRoot);
         if (error || !fs::is_directory(root) || fs::is_symlink(root)
             || rootInfo.isSymbolicLink() || rootInfo.isJunction())
             return false;
-        const auto target = fs::symlink_status(nativePath(m_directory), error);
+        const auto target = fs::symlink_status(nativeFilesystemPath(m_directory), error);
         // MSVC reports ENOENT with file_type::not_found. Every other error,
         // existing file, symlink and junction is inconclusive, never deletion.
         return target.type() == fs::file_type::not_found
@@ -383,7 +375,13 @@ private:
             if (!validation.success && (m_kind == LibraryImportService::TaskKind::Import
                 || !m_result.scan.isComplete())) {
                 m_result.repositoryResult.diagnostics = validation.diagnostics;
-                m_result.errorMessage = QStringLiteral("The directory scan is not eligible for import.");
+                if (!m_result.scan.diagnostics.isEmpty()
+                    && m_result.scan.diagnostics.front().severity == ScanDiagnosticSeverity::Error) {
+                    m_result.errorMessage = m_result.scan.diagnostics.front().displayText();
+                } else if (!validation.diagnostics.isEmpty()) {
+                    const auto &reason = validation.diagnostics.front();
+                    m_result.errorMessage = reason.path + QStringLiteral("：") + reason.message;
+                }
                 return;
             }
         }

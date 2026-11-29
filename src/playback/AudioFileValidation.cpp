@@ -1,4 +1,5 @@
 #include "playback/AudioFileValidation.h"
+#include "filesystem/NativePath.h"
 #include "playback/AudioFormats.h"
 
 #include <QDir>
@@ -94,15 +95,6 @@ bool cleanPath(const QString &input, bool absolute, QString &cleaned)
                          && !cleaned.startsWith(QStringLiteral("../")));
 }
 
-std::filesystem::path nativePath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return std::filesystem::path(path.toStdWString());
-#else
-    return std::filesystem::path(QFile::encodeName(path).constData());
-#endif
-}
-
 bool belongsToRoot(const std::filesystem::path &canonicalFile,
                    const std::filesystem::path &canonicalRoot)
 {
@@ -129,13 +121,13 @@ AudioFileValidationResult checkFile(const QString &path,
 {
     const QFileInfo information(path);
     if (!isSupportedAudioExtension(information.suffix()))
-        return failure(QStringLiteral("不支持此音频格式，支持 MP3、WAV 和 FLAC。"));
+        return failure(QStringLiteral("不支持此音频格式，支持 MP3、WAV、FLAC 和 M4A。"));
     if (!information.exists())
         return failure(QStringLiteral("音频文件不存在或无法访问：%1").arg(path));
     if (!information.isFile())
         return failure(QStringLiteral("所选音频不是普通文件：%1").arg(path));
     std::error_code canonicalError;
-    const auto canonicalFile = std::filesystem::canonical(nativePath(path), canonicalError);
+    const auto canonicalFile = canonicalFilesystemPath(path, canonicalError);
     if (canonicalError || canonicalFile.empty())
         return failure(QStringLiteral("无法确认音频文件的实际路径：%1").arg(path));
     if (!canonicalRoot.empty() && !belongsToRoot(canonicalFile, canonicalRoot))
@@ -167,7 +159,7 @@ AudioFileValidationResult validateLibraryAudioFile(
     if (!rootInformation.exists() || !rootInformation.isDir())
         return failure(QStringLiteral("作品目录不存在或无法访问：%1").arg(root));
     std::error_code canonicalError;
-    const auto canonicalRoot = std::filesystem::canonical(nativePath(root), canonicalError);
+    const auto canonicalRoot = canonicalFilesystemPath(root, canonicalError);
     if (canonicalError || canonicalRoot.empty())
         return failure(QStringLiteral("无法确认作品目录的实际路径：%1").arg(root));
     return checkFile(QDir::cleanPath(root + QLatin1Char('/') + relative), canonicalRoot);

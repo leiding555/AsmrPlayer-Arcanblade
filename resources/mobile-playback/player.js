@@ -373,7 +373,7 @@ function renderDirectory(entry) {
   connection.textContent = "";
   if (!folders.size && !directoryTracks.length) {
     connection.textContent = directory ? "此目录没有可播放的音轨。"
-      : hosted ? "该作品没有已保存的音轨。" : "此作品没有可播放的 MP3、WAV 或 FLAC 音轨。";
+      : hosted ? "该作品没有已保存的音轨。" : "此作品没有可播放的 MP3、WAV、FLAC 或 M4A 音轨。";
   }
 }
 

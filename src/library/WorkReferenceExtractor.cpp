@@ -1,4 +1,5 @@
 #include "library/WorkReferenceExtractor.h"
+#include "filesystem/NativePath.h"
 
 #include "subtitle/LrcParser.h"
 #include "subtitle/SrtParser.h"
@@ -63,7 +64,7 @@ bool safePath(QString path)
         const QFileInfo info(path);
         if (!info.exists() || info.isSymbolicLink() || info.isJunction()) return false;
 #ifdef Q_OS_WIN
-        const auto attributes = GetFileAttributesW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()));
+        const auto attributes = GetFileAttributesW(nativeFilesystemPath(path).c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
 #endif
         const auto parent = info.absolutePath();

@@ -9,6 +9,7 @@
 #include "update/UpdatePackage.h"
 
 #include "playback/AudioPlayer.h"
+#include "playback/PlaybackRates.h"
 #include "playback/PlaybackProgressCoordinator.h"
 #include "playback/PlaybackDiagnosticLog.h"
 #include "playback/AudioFileValidation.h"
@@ -750,13 +751,8 @@ WorkFolderResult checkedWorkFolder(const QString &database, const LibraryWork &e
 QString importDiagnostics(const LibraryImportTaskResult &result)
 {
     QStringList lines;
-    for (const auto &diagnostic : result.scan.diagnostics) {
-        lines.append(QStringLiteral("[%1] %2: %3")
-            .arg(diagnostic.severity == ScanDiagnosticSeverity::Error ? QStringLiteral("错误")
-                : diagnostic.severity == ScanDiagnosticSeverity::Warning ? QStringLiteral("警告")
-                                                                         : QStringLiteral("信息"),
-                 diagnostic.absolutePath, diagnostic.message));
-    }
+    for (const auto &diagnostic : result.scan.diagnostics)
+        lines.append(diagnostic.displayText());
     if (result.scan.suppressedDiagnostics)
         lines.append(QStringLiteral("另有 %1 条扫描诊断被扫描器上限省略。")
                          .arg(result.scan.suppressedDiagnostics));
@@ -1180,6 +1176,7 @@ void MainWindow::applyLibraryImportResult(const LibraryImportTaskResult &result)
         text = QStringLiteral("导入已取消，数据库未修改。");
     } else {
         text = QStringLiteral("导入失败，数据库未提交；已有作品保持不变。");
+        if (!result.errorMessage.isEmpty()) text += u'\n' + result.errorMessage;
     }
     if (result.databaseCommitted) {
         switch (result.autoAssociation.status) {
@@ -1210,6 +1207,8 @@ void MainWindow::applyLibraryImportResult(const LibraryImportTaskResult &result)
         m_libraryPanel->setImportError(result.autoAssociation.status == LibraryAutoAssociationStatus::Failed
             ? QStringLiteral("作品已导入，但字幕自动关联失败。")
             : QStringLiteral("作品已导入，但字幕快照已过期，自动关联未完成。"));
+    else if (result.databaseCommitted && !result.scan.subtitleSourceWarning().isEmpty())
+        m_libraryPanel->setImportError(QStringLiteral("作品已导入，字幕来源有警告。\n") + result.scan.subtitleSourceWarning());
     // Only a confirmed commit refreshes stored work/file records.
     if (result.databaseCommitted) {
         refreshLibrary(result.repositoryResult.workId);
@@ -1989,6 +1988,23 @@ void MainWindow::connectSignals()
             this, &MainWindow::seekPlaybackByKeyboard);
     connect(m_playbackControls, &PlaybackControlsWidget::volumeChangeRequested,
             m_audioPlayer, &AudioPlayer::setVolumePercent);
+    const auto rateKey = QStringLiteral("playback/rate");
+    m_audioPlayer->setPlaybackRate(m_settings.value(rateKey, 1.0).toDouble());
+    m_playbackControls->setPlaybackRate(m_audioPlayer->playbackRate());
+    connect(m_audioPlayer, &AudioPlayer::playbackRateChanged, this, [this](qreal rate) {
+        m_playbackControls->setPlaybackRate(rate);
+        refreshSubtitles();
+    });
+    connect(m_playbackControls, &PlaybackControlsWidget::playbackRateChangeRequested,
+            this, [this, rateKey](qreal rate) {
+        if (m_closing) return;
+        const qreal preset = PlaybackRates::normalized(rate);
+        m_audioPlayer->setPlaybackRate(preset);
+        m_settings.setValue(rateKey, preset);
+        m_settings.sync();
+        if (m_settings.status() != QSettings::NoError)
+            qWarning() << "Could not save the playback rate preference";
+    });
     connect(m_playbackControls, &PlaybackControlsWidget::seekRequested,
             this, [this](qint64 position) { seekPlaybackTo(position); });
 
@@ -2529,7 +2545,7 @@ void MainWindow::clearSubtitles()
     m_subtitlePanel->setSubtitleEntries({});
     m_subtitlePanel->clearFileInfo();
     setSubtitleText(QString());
-    m_floatingSubtitleWindow->setSubtitlePlaybackContext({}, 0, false);
+    m_floatingSubtitleWindow->setSubtitlePlaybackContext({}, 0, false, m_audioPlayer->playbackRate());
 }
 
 void MainWindow::refreshSubtitles()
@@ -2557,7 +2573,8 @@ void MainWindow::refreshSubtitles(qint64 positionMs, bool playbackStopped)
         !m_closing && m_audioPlayer->playbackState() == QMediaPlayer::PlayingState);
     m_floatingSubtitleWindow->setSubtitlePlaybackContext(entries, positionMs,
         !m_closing && !playbackStopped
-            && m_audioPlayer->playbackState() == QMediaPlayer::PlayingState);
+            && m_audioPlayer->playbackState() == QMediaPlayer::PlayingState,
+        m_audioPlayer->playbackRate());
 }
 
 void MainWindow::setSubtitleText(const QString &text)
