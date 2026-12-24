@@ -121,7 +121,7 @@ AudioFileValidationResult checkFile(const QString &path,
 {
     const QFileInfo information(path);
     if (!isSupportedAudioExtension(information.suffix()))
-        return failure(QStringLiteral("不支持此音频格式，支持 MP3、WAV、FLAC 和 M4A。"));
+        return failure(QStringLiteral("不支持此音频格式，支持 MP3、WAV、FLAC、M4A 和 MP4。"));
     if (!information.exists())
         return failure(QStringLiteral("音频文件不存在或无法访问：%1").arg(path));
     if (!information.isFile())

@@ -293,7 +293,9 @@ EmbeddedCoverFormat embeddedCoverFormat(QStringView extension)
     if (extension.compare(u"mp3", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::Mp3;
     if (extension.compare(u"wav", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::Wave;
     if (extension.compare(u"flac", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::Flac;
-    if (extension.compare(u"m4a", Qt::CaseInsensitive) == 0) return EmbeddedCoverFormat::M4a;
+    if (extension.compare(u"m4a", Qt::CaseInsensitive) == 0
+        || extension.compare(u"mp4", Qt::CaseInsensitive) == 0)
+        return EmbeddedCoverFormat::M4a;
     return EmbeddedCoverFormat::Unsupported;
 }
 
