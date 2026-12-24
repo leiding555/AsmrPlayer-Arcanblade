@@ -246,7 +246,7 @@ bool safeRelativePath(const std::string &path)
     const auto dot = filename.find_last_of('.');
     auto extension = dot == std::string::npos ? std::string() : filename.substr(dot);
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    const std::set<std::string> userExtensions{ ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".srt", ".vtt", ".lrc", ".sqlite", ".sqlite3", ".db", ".ini", ".key", ".pem", ".pfx", ".env" };
+    const std::set<std::string> userExtensions{ ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mp4", ".aac", ".srt", ".vtt", ".lrc", ".sqlite", ".sqlite3", ".db", ".ini", ".key", ".pem", ".pfx", ".env" };
     std::transform(filename.begin(), filename.end(), filename.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     return userExtensions.count(extension) == 0 && filename != ".env"
         && (extension != ".exe" || path == "Arcanblade.exe" || path == "ArcanbladeUpdater.exe"

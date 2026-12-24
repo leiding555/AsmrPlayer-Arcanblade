@@ -470,8 +470,8 @@ SubtitleMatchResult SubtitleMatcher::match(const LibraryWork &work, const QVecto
                 return rawOrder < 0;
             return left.subtitleFileId < right.subtitleFileId;
         });
-        if (audio.extension == u"m4a") {
-            // Prefer an explicit M4A version when choosing between playable recommendations.
+        if (audio.extension == u"m4a" || audio.extension == u"mp4") {
+            // Prefer an explicit M4A/MP4 version when choosing between playable recommendations.
             std::stable_partition(track.candidates.begin(), track.candidates.end(), [](const auto &candidate) {
                 return candidate.recommended && candidate.rule == SubtitleMatchRule::MediaExtensionStem;
             });
